@@ -76,17 +76,16 @@ function makeFeInjectionHtml(obj) {
   return `<!doctype html><html><head><title>洛谷</title></head><body><script>window._feInjection = JSON.parse(decodeURIComponent("${encoded}"));</script></body></html>`;
 }
 
-test("manifest.toml conforms to oj_source plugin spec", () => {
+test("manifest.toml conforms to oj_source plugin spec without login/cookie credentials", () => {
   assert.match(manifestSource, /^id\s*=\s*"luogu"/m);
-  assert.match(manifestSource, /^version\s*=\s*"1\.0\.1"/m);
+  assert.match(manifestSource, /^version\s*=\s*"1\.1\.0"/m);
   assert.match(manifestSource, /^capabilities\s*=\s*\["oj_source"\]/m);
   assert.match(manifestSource, /^domains\s*=\s*\["www\.luogu\.com\.cn"\]/m);
   assert.match(manifestSource, /^workspace_read\s*=\s*false/m);
-  assert.match(manifestSource, /^key\s*=\s*"cookie"/m);
+  assert.doesNotMatch(manifestSource, /\[\[credentials\]\]/);
+  assert.doesNotMatch(manifestSource, /\[oj\.web_login\]/);
   assert.match(manifestSource, /\[oj\]/);
   assert.match(manifestSource, /slug_prefix\s*=\s*"lg"/);
-  assert.match(manifestSource, /\[oj\.web_login\]/);
-  assert.match(manifestSource, /lentille-context/);
   assert.match(manifestSource, /\[difficulty\]/);
   assert.match(manifestSource, /kind\s*=\s*"tiers"/);
   assert.match(manifestSource, /value\s*=\s*5[\s\S]*?label\s*=\s*"提高"[\s\S]*?color\s*=\s*"#13c2c2"/);
@@ -385,13 +384,16 @@ test("syncSubmissions falls back to public /practice without cookie and degrades
   {
     const { plugin } = loadPlugin();
     const batch = plugin.syncSubmissions({ handle: "1" }, "180000100");
-    assert.deepEqual(batch, { submissions: [], next_cursor: "180000100" });
+    assert.deepEqual(batch, { submissions: [], next_cursor: null });
   }
 
-  // Public /user/{uid}/practice populates AC submissions with native difficulty
+  // Public /user/{uid}/practice populates AC submissions with native difficulty and never sends Cookie or hits /record/list
   {
     const { plugin, requests } = loadPlugin({
+      credentials: { cookie: "__client_id=should-not-be-sent; _uid=42" },
       fetchImpl(req) {
+        assert.equal(req.headers.Cookie, undefined);
+        assert.doesNotMatch(req.url, /\/record\/list/);
         if (req.url === "https://www.luogu.com.cn/user/42/practice") {
           return {
             status: 200,
@@ -401,7 +403,7 @@ test("syncSubmissions falls back to public /practice without cookie and degrades
               data: {
                 passed: [
                   { pid: "P1001", name: "A+B Problem", difficulty: 1 },
-                  { pid: "P3372", name: "线段树 1", difficulty: 4 },
+                  { pid: "P3372", name: "线段树 1", difficulty: 5 },
                   { pid: "P9999", name: "暂无评定题", difficulty: 0 },
                 ],
               },
@@ -419,75 +421,39 @@ test("syncSubmissions falls back to public /practice without cookie and degrades
     assert.equal(batch.submissions[0].raw_rating, 1);
     assert.equal(batch.submissions[0].verdict, "AC");
     assert.equal(batch.submissions[0].submitted_at, 0);
-    assert.equal(batch.submissions[1].raw_rating, 4);
+    assert.equal(batch.submissions[1].raw_rating, 5);
     assert.equal(batch.submissions[2].raw_rating, null);
   }
 });
 
-test("syncSubmissions paginates incrementally with cookie and updates cursor", () => {
+test("syncAccount + syncSummary + syncSubmissions reuse cached public pages (<= 2 requests total)", () => {
   const { plugin, requests } = loadPlugin({
-    credentials: { cookie: "Cookie: __client_id=abc; _uid=42" },
     fetchImpl(req) {
-      assert.equal(req.headers.Cookie, "__client_id=abc; _uid=42");
-      if (req.url === "https://www.luogu.com.cn/record/list?user=42&page=1") {
+      assert.equal(req.headers.Cookie, undefined);
+      if (req.url === "https://www.luogu.com.cn/user/42") {
         return {
           status: 200,
           headers: {},
           body: JSON.stringify({
-            code: 200,
-            currentData: {
-              records: {
-                perPage: 2,
-                count: 4,
-                result: [
-                  {
-                    id: 105,
-                    status: 12,
-                    submitTime: 1700000500,
-                    language: 28,
-                    problem: { pid: "P3372", title: "线段树 1", difficulty: 4, tags: ["线段树"] },
-                  },
-                  {
-                    id: 104,
-                    status: 6,
-                    submitTime: 1700000400,
-                    language: 12,
-                    contest: { id: 9001 },
-                    problem: { pid: "AT_abc300_a", title: "N-choice", difficulty: 0, tags: [] },
-                  },
-                ],
-              },
+            status: 200,
+            data: {
+              user: { uid: 42, name: "alice", passedProblemCount: 2 },
+              elo: [{ rating: 1500, contest: { id: 1, name: "R1" }, time: 1700000000 }],
             },
           }),
         };
       }
-      if (req.url === "https://www.luogu.com.cn/record/list?user=42&page=2") {
+      if (req.url === "https://www.luogu.com.cn/user/42/practice") {
         return {
           status: 200,
           headers: {},
           body: JSON.stringify({
-            code: 200,
-            currentData: {
-              records: {
-                perPage: 2,
-                count: 4,
-                result: [
-                  {
-                    id: 103,
-                    status: 5,
-                    submitTime: 1700000300,
-                    language: 7,
-                    problem: { pid: "CF1A", title: "Theatre Square", difficulty: 2 },
-                  },
-                  {
-                    id: 102, // <= cursor 102, should stop pagination
-                    status: 12,
-                    submitTime: 1700000200,
-                    language: 28,
-                    problem: { pid: "P1001", title: "A+B", difficulty: 1 },
-                  },
-                ],
-              },
+            status: 200,
+            data: {
+              passed: [
+                { pid: "P1001", name: "A+B", difficulty: 1 },
+                { pid: "P1002", name: "过河卒", difficulty: 2 },
+              ],
             },
           }),
         };
@@ -496,101 +462,31 @@ test("syncSubmissions paginates incrementally with cookie and updates cursor", (
     },
   });
 
-  const batch = plugin.syncSubmissions({ handle: "42" }, "102");
+  const acc = plugin.syncAccount({ handle: "42" });
+  const sum = plugin.syncSummary({ handle: "42" });
+  const subs = plugin.syncSubmissions({ handle: "42" }, null);
+
+  assert.equal(acc.rating, 1500);
+  assert.equal(sum.solved_count, 2);
+  assert.equal(subs.submissions.length, 2);
   assert.equal(requests.length, 2);
-  assert.equal(batch.next_cursor, "105");
-  assert.equal(batch.submissions.length, 3);
-
-  assert.deepEqual(batch.submissions[0], {
-    submission_id: "105",
-    handle: "42",
-    contest_id: null,
-    problem_index: null,
-    problem_key: "P3372",
-    problem_title: "线段树 1",
-    problem_url: "https://www.luogu.com.cn/problem/P3372",
-    raw_rating: 4,
-    normalized_rating: null,
-    tags: ["线段树"],
-    verdict: "AC",
-    language: "C++20",
-    submitted_at: 1700000500,
-  });
-
-  assert.equal(batch.submissions[1].problem_key, "AT_abc300_a");
-  assert.equal(batch.submissions[1].contest_id, "9001");
-  assert.equal(batch.submissions[1].raw_rating, null);
-  assert.equal(batch.submissions[1].verdict, "WA");
-  assert.equal(batch.submissions[1].language, "C++17");
-
-  assert.equal(batch.submissions[2].problem_key, "CF1A");
-  assert.equal(batch.submissions[2].verdict, "TLE");
-  assert.equal(batch.submissions[2].language, "Python 3");
 });
 
-test("syncSubmissions throws clear error when cookie is expired (401/403/login redirect)", () => {
-  // HTTP 401
-  {
-    const { plugin } = loadPlugin({
-      credentials: { cookie: "__client_id=expired; _uid=42" },
-      fetchImpl() {
-        return { status: 401, headers: {}, body: "" };
-      },
-    });
-    assert.throws(
-      () => plugin.syncSubmissions({ handle: "42" }, null),
-      /Cookie 已失效/
-    );
-  }
-
-  // HTTP 403
-  {
-    const { plugin } = loadPlugin({
-      credentials: { cookie: "__client_id=expired; _uid=42" },
-      fetchImpl() {
-        return { status: 403, headers: {}, body: "" };
-      },
-    });
-    assert.throws(
-      () => plugin.syncSubmissions({ handle: "42" }, null),
-      /Cookie 已失效/
-    );
-  }
-
-  // 302 redirect to /auth/login
-  {
-    const { plugin } = loadPlugin({
-      credentials: { cookie: "__client_id=expired; _uid=42" },
-      fetchImpl() {
-        return {
-          status: 302,
-          headers: { Location: "https://www.luogu.com.cn/auth/login" },
-          body: "",
-        };
-      },
-    });
-    assert.throws(
-      () => plugin.syncSubmissions({ handle: "42" }, null),
-      /Cookie 已失效/
-    );
-  }
-
-  // 200 HTML login page after followed redirect
-  {
-    const { plugin } = loadPlugin({
-      credentials: { cookie: "__client_id=expired; _uid=42" },
-      fetchImpl() {
-        return {
-          status: 200,
-          headers: {},
-          body: '<html><head><title>用户登录 - 洛谷</title></head><body><form action="/auth/login"><input name="username"></form></body></html>',
-        };
-      },
-    });
-    assert.throws(
-      () => plugin.syncSubmissions({ handle: "42" }, null),
-      /Cookie 已失效/
-    );
+test("verify reports clear error when public page requires login or privacy blocks access", () => {
+  for (const resp of [
+    { status: 401, headers: {}, body: "" },
+    { status: 403, headers: {}, body: "" },
+    { status: 302, headers: { Location: "https://www.luogu.com.cn/auth/login" }, body: "" },
+    {
+      status: 200,
+      headers: {},
+      body: '<html><head><title>用户登录 - 洛谷</title></head><body><form action="/auth/login"><input name="username"></form></body></html>',
+    },
+  ]) {
+    const { plugin } = loadPlugin({ fetchImpl: () => resp });
+    const res = plugin.verify({ handle: "42" });
+    assert.equal(res.ok, false);
+    assert.match(res.message, /公开访问|不收集账号 Cookie/);
   }
 });
 

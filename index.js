@@ -1,35 +1,8 @@
 const LUOGU_ORIGIN = "https://www.luogu.com.cn";
 const LUOGU_USER_AGENT = "XCPC-Workstation/0.8";
-const LUOGU_MAX_PAGES = 50;
+const PAGE_CACHE_TTL_MS = 30_000;
 
-const LUOGU_LANGUAGE_MAP = {
-  0: "Auto",
-  1: "Pascal",
-  2: "C",
-  3: "C++98",
-  4: "C++11",
-  7: "Python 3",
-  8: "Java 8",
-  11: "C++14",
-  12: "C++17",
-  14: "Go",
-  15: "Rust",
-  16: "PHP",
-  17: "C# Mono",
-  19: "Haskell",
-  21: "Kotlin",
-  22: "Scala",
-  23: "Perl",
-  25: "PyPy 3",
-  27: "C++14 (GCC 9)",
-  28: "C++20",
-  29: "C++23",
-  30: "Java 21",
-  31: "Node.js",
-  32: "Ruby",
-  33: "Ocaml",
-  34: "Julia",
-};
+const pageCache = new Map();
 
 const LUOGU_CONTEST_RULE_MAP = {
   1: "OI",
@@ -39,38 +12,7 @@ const LUOGU_CONTEST_RULE_MAP = {
   5: "CF",
 };
 
-function getCookie() {
-  if (
-    typeof host === "undefined" ||
-    !host ||
-    !host.credentials ||
-    typeof host.credentials.get !== "function"
-  ) {
-    return null;
-  }
-  const raw = host.credentials.get("cookie");
-  if (typeof raw !== "string") {
-    return null;
-  }
-  const cleaned = raw.trim().replace(/^cookie\s*:\s*/i, "").trim();
-  return cleaned.length > 0 ? cleaned : null;
-}
-
-function hasWebSession() {
-  try {
-    return Boolean(
-      typeof host !== "undefined" &&
-        host &&
-        host.session &&
-        typeof host.session.isLoggedIn === "function" &&
-        host.session.isLoggedIn()
-    );
-  } catch (_) {
-    return false;
-  }
-}
-
-function buildHeaders(cookie, extra) {
+function buildHeaders(extra) {
   const headers = {
     Accept: "application/json, text/html;q=0.9, */*;q=0.8",
     "User-Agent": LUOGU_USER_AGENT,
@@ -78,9 +20,6 @@ function buildHeaders(cookie, extra) {
     "x-luogu-type": "content-only",
     "x-lentille-request": "content-only",
   };
-  if (cookie) {
-    headers.Cookie = cookie;
-  }
   if (extra && typeof extra === "object") {
     for (const k of Object.keys(extra)) {
       headers[k] = extra[k];
@@ -160,31 +99,29 @@ function extractEmbeddedJson(body) {
   return null;
 }
 
-function makeAuthError(hasCookie, contextLabel) {
-  if (hasCookie) {
-    return new Error(
-      "洛谷 Cookie 已失效或无权限" +
-        (contextLabel ? "（" + contextLabel + "）" : "") +
-        "，请重新从浏览器复制最新 Cookie"
-    );
-  }
+function makeAuthError(contextLabel) {
   return new Error(
-    "洛谷需要登录后才能访问" +
+    "洛谷页面需要登录或已开启隐私保护，无法公开访问" +
       (contextLabel ? "（" + contextLabel + "）" : "") +
-      "，请在插件设置中配置 Cookie"
+      "；本插件仅读取公开信息，不收集账号 Cookie"
   );
 }
 
 function fetchLuoguPage(url, options) {
   const opts = options || {};
-  const cookie = opts.cookie !== undefined ? opts.cookie : getCookie();
-  const hasCookie = Boolean(cookie) || hasWebSession();
   const contextLabel = opts.contextLabel || "";
+
+  if (opts.cacheable) {
+    const cached = pageCache.get(url);
+    if (cached && Date.now() - cached.at < PAGE_CACHE_TTL_MS) {
+      return cached.value;
+    }
+  }
 
   const res = host.http.fetch({
     url,
     method: "GET",
-    headers: buildHeaders(cookie, opts.headers),
+    headers: buildHeaders(opts.headers),
   });
 
   const status = Number(res && res.status ? res.status : 0);
@@ -193,15 +130,15 @@ function fetchLuoguPage(url, options) {
 
   if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
     if (location && /\/auth\/login/i.test(location)) {
-      throw makeAuthError(hasCookie, contextLabel);
+      throw makeAuthError(contextLabel);
     }
   }
 
   if (status === 401 || status === 403) {
-    if (!hasCookie && isAntiBotHtml(body)) {
-      throw new Error("洛谷触发风控拦截，请稍后重试或配置 Cookie");
+    if (isAntiBotHtml(body)) {
+      throw new Error("洛谷触发风控拦截，请稍后重试");
     }
-    throw makeAuthError(hasCookie, contextLabel);
+    throw makeAuthError(contextLabel);
   }
 
   if (status === 404) {
@@ -217,13 +154,13 @@ function fetchLuoguPage(url, options) {
   }
 
   if (isAntiBotHtml(body)) {
-    throw new Error("洛谷触发风控或人机验证，请稍后重试或配置有效 Cookie");
+    throw new Error("洛谷触发风控或人机验证，请稍后重试");
   }
 
   const payload = extractEmbeddedJson(body);
   if (!payload || typeof payload !== "object") {
     if (isLoginPageHtml(body)) {
-      throw makeAuthError(hasCookie, contextLabel);
+      throw makeAuthError(contextLabel);
     }
     throw new Error("无法解析洛谷页面数据，页面结构可能已变更或被风控拦截");
   }
@@ -242,7 +179,7 @@ function fetchLuoguPage(url, options) {
     template === "AuthLogin" ||
     /\/auth\/login/i.test(String(payload.redirect || ""))
   ) {
-    throw makeAuthError(hasCookie, contextLabel);
+    throw makeAuthError(contextLabel);
   }
 
   if (innerCode === 404) {
@@ -266,7 +203,11 @@ function fetchLuoguPage(url, options) {
         ? payload.data
         : payload;
 
-  return { notFound: false, status: innerCode, payload, data };
+  const result = { notFound: false, status: innerCode, payload, data };
+  if (opts.cacheable) {
+    pageCache.set(url, { at: Date.now(), value: result });
+  }
+  return result;
 }
 
 function parseProfileUrlUid(raw) {
@@ -276,7 +217,7 @@ function parseProfileUrlUid(raw) {
   return m ? m[1] : null;
 }
 
-function resolveUid(rawHandle, cookie) {
+function resolveUid(rawHandle) {
   const trimmed = String(rawHandle || "").trim();
   if (!trimmed) {
     throw new Error("请输入洛谷 UID、用户名或主页链接");
@@ -298,7 +239,6 @@ function resolveUid(rawHandle, cookie) {
   const searchUrl =
     LUOGU_ORIGIN + "/api/user/search?keyword=" + encodeURIComponent(trimmed);
   const res = fetchLuoguPage(searchUrl, {
-    cookie,
     contextLabel: "搜索用户",
   });
   const users =
@@ -334,72 +274,6 @@ function normalizeDifficulty(raw) {
     return null;
   }
   return Math.round(num);
-}
-
-function mapVerdict(status) {
-  if (typeof status === "string") {
-    const upper = status.trim().toUpperCase();
-    if (
-      upper === "AC" ||
-      upper === "WA" ||
-      upper === "TLE" ||
-      upper === "MLE" ||
-      upper === "RE" ||
-      upper === "CE" ||
-      upper === "PE"
-    ) {
-      return upper;
-    }
-    if (upper === "ACCEPTED") return "AC";
-    if (upper === "WRONG ANSWER") return "WA";
-    if (upper === "TIME LIMIT EXCEEDED") return "TLE";
-    if (upper === "MEMORY LIMIT EXCEEDED") return "MLE";
-    if (upper === "RUNTIME ERROR") return "RE";
-    if (upper === "COMPILE ERROR" || upper === "COMPILATION ERROR") return "CE";
-  }
-
-  const code = Number(status);
-  switch (code) {
-    case 12:
-      return "AC";
-    case 6:
-    case 14:
-      return "WA";
-    case 5:
-      return "TLE";
-    case 4:
-      return "MLE";
-    case 7:
-      return "RE";
-    case 2:
-      return "CE";
-    default:
-      return "OTHER";
-  }
-}
-
-function isPendingStatus(status) {
-  if (status == null) return true;
-  const code = Number(status);
-  return code === 0 || code === 1;
-}
-
-function mapLanguage(lang) {
-  if (lang == null || lang === "") return null;
-  if (typeof lang === "string") {
-    const trimmed = lang.trim();
-    if (!trimmed) return null;
-    if (/^\d+$/.test(trimmed)) {
-      const code = Number(trimmed);
-      return LUOGU_LANGUAGE_MAP[code] || trimmed;
-    }
-    return trimmed;
-  }
-  const code = Number(lang);
-  if (Number.isFinite(code)) {
-    return LUOGU_LANGUAGE_MAP[code] || String(code);
-  }
-  return null;
 }
 
 function extractTags(rawTags, tagLookup) {
@@ -454,11 +328,10 @@ function verify(ctx) {
     return { ok: false, message: "请输入洛谷 UID、用户名或主页链接" };
   }
   try {
-    const cookie = getCookie();
-    const uid = resolveUid(raw, cookie);
+    const uid = resolveUid(raw);
     const res = fetchLuoguPage(LUOGU_ORIGIN + "/user/" + encodeURIComponent(uid), {
-      cookie,
       contextLabel: "校验账号",
+      cacheable: true,
     });
     if (res.notFound || !res.data || !res.data.user) {
       return { ok: false, message: "未找到 UID 为 " + uid + " 的洛谷用户" };
@@ -552,11 +425,10 @@ function parseLuoguElo(rawElo) {
 }
 
 function syncAccount(ctx) {
-  const cookie = getCookie();
-  const uid = resolveUid((ctx && ctx.handle) || "", cookie);
+  const uid = resolveUid((ctx && ctx.handle) || "");
   const res = fetchLuoguPage(LUOGU_ORIGIN + "/user/" + encodeURIComponent(uid), {
-    cookie,
     contextLabel: "同步等级分",
+    cacheable: true,
   });
   if (res.notFound || !res.data || !res.data.user) {
     throw new Error("未找到 UID 为 " + uid + " 的洛谷用户");
@@ -573,11 +445,10 @@ function syncAccount(ctx) {
 }
 
 function syncSummary(ctx) {
-  const cookie = getCookie();
-  const uid = resolveUid((ctx && ctx.handle) || "", cookie);
+  const uid = resolveUid((ctx && ctx.handle) || "");
   const res = fetchLuoguPage(LUOGU_ORIGIN + "/user/" + encodeURIComponent(uid), {
-    cookie,
     contextLabel: "同步过题概览",
+    cacheable: true,
   });
   if (res.notFound || !res.data || !res.data.user) {
     throw new Error("未找到 UID 为 " + uid + " 的洛谷用户");
@@ -595,7 +466,7 @@ function syncSummary(ctx) {
     try {
       const practiceRes = fetchLuoguPage(
         LUOGU_ORIGIN + "/user/" + encodeURIComponent(uid) + "/practice",
-        { cookie, contextLabel: "同步过题列表" }
+        { contextLabel: "同步过题列表", cacheable: true }
       );
       if (practiceRes.data) {
         if (Array.isArray(practiceRes.data.passedProblems)) {
@@ -653,11 +524,11 @@ function syncSummary(ctx) {
   };
 }
 
-function fetchPracticePassedSubmissions(uid, cookie, excludePids) {
+function fetchPracticePassedSubmissions(uid) {
   try {
     const res = fetchLuoguPage(
       LUOGU_ORIGIN + "/user/" + encodeURIComponent(uid) + "/practice",
-      { cookie, contextLabel: "同步过题记录" }
+      { contextLabel: "同步过题记录", cacheable: true }
     );
     const list =
       res.data && Array.isArray(res.data.passed)
@@ -671,7 +542,6 @@ function fetchPracticePassedSubmissions(uid, cookie, excludePids) {
       if (!p || typeof p !== "object") continue;
       const pid = p.pid != null ? String(p.pid).trim() : "";
       if (!pid || seen.has(pid)) continue;
-      if (excludePids && excludePids.has(pid)) continue;
       seen.add(pid);
       const title =
         (typeof p.title === "string" && p.title.trim()) ||
@@ -699,141 +569,26 @@ function fetchPracticePassedSubmissions(uid, cookie, excludePids) {
   }
 }
 
-function syncSubmissions(ctx, cursor) {
-  const nextCursorFallback =
-    cursor != null && String(cursor) !== "" ? String(cursor) : null;
-  const cookie = getCookie();
-  if (!cookie && !hasWebSession()) {
-    // Without cookie, fall back to public /user/{uid}/practice passed list so
-    // submissions list & native 8-tier difficulty distribution work out of the box.
-    try {
-      const uid = resolveUid((ctx && ctx.handle) || "", null);
-      const practiceSubs = fetchPracticePassedSubmissions(uid, null, null);
-      return {
-        submissions: practiceSubs,
-        next_cursor: nextCursorFallback,
-      };
-    } catch (_) {
-      return {
-        submissions: [],
-        next_cursor: nextCursorFallback,
-      };
-    }
+function syncSubmissions(ctx, _cursor) {
+  // Luogu prohibits scraping /record/list. Only read the single public /user/{uid}/practice
+  // passed list (no Cookie, no pagination) to populate native 8-tier difficulty distribution.
+  try {
+    const uid = resolveUid((ctx && ctx.handle) || "");
+    const practiceSubs = fetchPracticePassedSubmissions(uid);
+    return {
+      submissions: practiceSubs,
+      next_cursor: null,
+    };
+  } catch (_) {
+    return {
+      submissions: [],
+      next_cursor: null,
+    };
   }
-
-  const uid = resolveUid((ctx && ctx.handle) || "", cookie);
-  const lastSeenId =
-    cursor != null && String(cursor) !== "" && Number.isFinite(Number(cursor))
-      ? Number(cursor)
-      : 0;
-
-  let maxId = lastSeenId;
-  let minPendingId = null;
-  const submissions = [];
-  const seenIds = new Set();
-
-  for (let page = 1; page <= LUOGU_MAX_PAGES; page++) {
-    const url =
-      LUOGU_ORIGIN +
-      "/record/list?user=" +
-      encodeURIComponent(uid) +
-      "&page=" +
-      page;
-    const res = fetchLuoguPage(url, {
-      cookie,
-      contextLabel: "拉取提交记录",
-    });
-
-    const recordsObj = res.data && res.data.records;
-    const rows = Array.isArray(recordsObj)
-      ? recordsObj
-      : recordsObj && Array.isArray(recordsObj.result)
-        ? recordsObj.result
-        : [];
-    const perPage =
-      recordsObj && Number(recordsObj.perPage) > 0
-        ? Number(recordsObj.perPage)
-        : 20;
-    const totalCount =
-      recordsObj && recordsObj.count != null && Number.isFinite(Number(recordsObj.count))
-        ? Number(recordsObj.count)
-        : null;
-
-    if (rows.length === 0) {
-      break;
-    }
-
-    const tagLookup = buildTagLookup(res.data);
-    let reachedCursor = false;
-
-    for (const row of rows) {
-      if (!row || row.id == null) continue;
-      const id = Number(row.id);
-      if (!Number.isFinite(id)) continue;
-
-      if (lastSeenId > 0 && id <= lastSeenId) {
-        reachedCursor = true;
-        continue;
-      }
-      if (seenIds.has(id)) {
-        continue;
-      }
-      seenIds.add(id);
-
-      if (isPendingStatus(row.status)) {
-        if (minPendingId == null || id < minPendingId) {
-          minPendingId = id;
-        }
-      } else if (id > maxId) {
-        maxId = id;
-      }
-
-      const prob = row.problem || {};
-      const pid = String(prob.pid || id).trim();
-      const contestId =
-        row.contest && row.contest.id != null ? String(row.contest.id) : null;
-
-      submissions.push({
-        submission_id: String(id),
-        handle: uid,
-        contest_id: contestId,
-        problem_index: null,
-        problem_key: pid,
-        problem_title: String(prob.title || prob.name || pid),
-        problem_url: LUOGU_ORIGIN + "/problem/" + encodeURIComponent(pid),
-        raw_rating: normalizeDifficulty(prob.difficulty),
-        normalized_rating: null,
-        tags: extractTags(prob.tags, tagLookup),
-        verdict: mapVerdict(row.status),
-        language: mapLanguage(row.language),
-        submitted_at: Number(row.submitTime || 0),
-      });
-    }
-
-    if (
-      reachedCursor ||
-      rows.length < perPage ||
-      (totalCount !== null && page * perPage >= totalCount)
-    ) {
-      break;
-    }
-  }
-
-  const safeMaxId =
-    minPendingId != null
-      ? Math.max(lastSeenId, Math.min(maxId, minPendingId - 1))
-      : maxId;
-
-  return {
-    submissions,
-    next_cursor: safeMaxId > 0 ? String(safeMaxId) : nextCursorFallback,
-  };
 }
 
 function fetchContests(_ctx) {
-  const cookie = getCookie();
   const res = fetchLuoguPage(LUOGU_ORIGIN + "/contest/list?page=1", {
-    cookie,
     contextLabel: "拉取近期比赛",
   });
 
@@ -967,9 +722,7 @@ function fetchProblem(_ctx, id) {
   const pid = parsed ? parsed.problem_id : rawId;
   const url = LUOGU_ORIGIN + "/problem/" + encodeURIComponent(pid);
 
-  const cookie = getCookie();
   const res = fetchLuoguPage(url, {
-    cookie,
     contextLabel: "拉取题面",
   });
   if (res.notFound || !res.data || !res.data.problem) {
