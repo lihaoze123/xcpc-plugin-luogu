@@ -78,7 +78,7 @@ function makeFeInjectionHtml(obj) {
 
 test("manifest.toml conforms to oj_source plugin spec", () => {
   assert.match(manifestSource, /^id\s*=\s*"luogu"/m);
-  assert.match(manifestSource, /^version\s*=\s*"1\.0\.0"/m);
+  assert.match(manifestSource, /^version\s*=\s*"1\.0\.1"/m);
   assert.match(manifestSource, /^capabilities\s*=\s*\["oj_source"\]/m);
   assert.match(manifestSource, /^domains\s*=\s*\["www\.luogu\.com\.cn"\]/m);
   assert.match(manifestSource, /^workspace_read\s*=\s*false/m);
@@ -89,6 +89,9 @@ test("manifest.toml conforms to oj_source plugin spec", () => {
   assert.match(manifestSource, /lentille-context/);
   assert.match(manifestSource, /\[difficulty\]/);
   assert.match(manifestSource, /kind\s*=\s*"tiers"/);
+  assert.match(manifestSource, /value\s*=\s*5[\s\S]*?label\s*=\s*"提高"[\s\S]*?color\s*=\s*"#13c2c2"/);
+  assert.match(manifestSource, /value\s*=\s*7[\s\S]*?label\s*=\s*"省选\/NOI-"/);
+  assert.match(manifestSource, /value\s*=\s*8[\s\S]*?label\s*=\s*"NOI\/NOI\+\/CTSC"/);
   assert.match(manifestSource, /^\[rating\]/m);
 });
 

@@ -1,7 +1,7 @@
 id = "luogu"
 name = "洛谷 (Luogu)"
-version = "1.0.0"
-description = "同步洛谷过题进度、提交记录、近期比赛与题面导入（支持无 Cookie 优雅降级与原生 7 档难度）"
+version = "1.0.1"
+description = "同步洛谷过题进度、提交记录、近期比赛与题面导入（支持无 Cookie 优雅降级与原生 8 档难度）"
 author = "lihaoze123"
 entry = "index.js"
 capabilities = ["oj_source"]
@@ -24,8 +24,8 @@ slug_prefix = "lg"
 [oj.web_login]
 login_url = "https://www.luogu.com.cn/auth/login"
 origin = "https://www.luogu.com.cn"
-check_js = "(() => { if (window._feInjection?.currentUser?.uid > 0) return true; try { const lc = JSON.parse(document.getElementById('lentille-context')?.textContent || '{}'); if ((lc?.user?.uid ?? lc?.currentUser?.uid) > 0) return true; } catch {} if (location.pathname.startsWith('/auth/')) return false; if (document.querySelector('a[href^=\"/user/\"]')) return true; return document.cookie.includes('_uid=') && !document.cookie.includes('_uid=0'); })()"
-extract_handle_js = "(() => { const fe = window._feInjection?.currentUser?.uid; if (fe > 0) return String(fe); try { const lc = JSON.parse(document.getElementById('lentille-context')?.textContent || '{}'); const u = lc?.user?.uid ?? lc?.currentUser?.uid; if (u > 0) return String(u); } catch {} const a = document.querySelector('header a[href^=\"/user/\"], nav a[href^=\"/user/\"], a.user-nav[href^=\"/user/\"], a[href^=\"/user/\"]'); const m = a?.getAttribute('href')?.match(/^\\/user\\/([1-9]\\d*)/); if (m) return m[1]; const cm = document.cookie.match(/(?:^|;\\s*)_uid=([1-9]\\d*)/); return cm ? cm[1] : null; })()"
+check_js = "(async () => { if (location.pathname.startsWith('/auth/')) return false; if (window._feInjection?.currentUser?.uid > 0) return true; try { const lc = JSON.parse(document.getElementById('lentille-context')?.textContent || '{}'); if ((lc?.user?.uid ?? lc?.currentUser?.uid ?? lc?.data?.currentUser?.uid) > 0) return true; } catch {} if (/(?:^|;\\s*)_uid=[1-9]\\d*/.test(document.cookie)) return true; try { const r = await fetch('/user/setting?_contentOnly=1', { credentials: 'include' }); if (r.ok && !r.url.includes('/auth/')) { const j = await r.json(); if ((j?.currentUser?.uid ?? j?.currentData?.user?.uid ?? j?.user?.uid) > 0) return true; } } catch {} return false; })()"
+extract_handle_js = "(async () => { const fe = window._feInjection?.currentUser?.uid; if (fe > 0) return String(fe); try { const lc = JSON.parse(document.getElementById('lentille-context')?.textContent || '{}'); const u = lc?.user?.uid ?? lc?.currentUser?.uid ?? lc?.data?.currentUser?.uid; if (u > 0) return String(u); } catch {} const a = document.querySelector('header a[href^=\"/user/\"], nav a[href^=\"/user/\"], a.user-nav[href^=\"/user/\"]'); const m = a?.getAttribute('href')?.match(/^\\/user\\/([1-9]\\d*)/); if (m) return m[1]; const cm = document.cookie.match(/(?:^|;\\s*)_uid=([1-9]\\d*)/); if (cm) return cm[1]; try { const r = await fetch('/user/setting?_contentOnly=1', { credentials: 'include' }); if (r.ok && !r.url.includes('/auth/')) { const j = await r.json(); const u = j?.currentUser?.uid ?? j?.currentData?.user?.uid ?? j?.user?.uid; if (u > 0) return String(u); } } catch {} return null; })()"
 
 [difficulty]
 kind = "tiers"
@@ -46,34 +46,41 @@ priority = 1100
 
 [[difficulty.tiers]]
 value = 3
-label = "普及/提高-"
-label_en = "Basic/Medium-"
+label = "普及"
+label_en = "Basic"
 color = "#ffc116"
 priority = 1400
 
 [[difficulty.tiers]]
 value = 4
-label = "普及+/提高"
-label_en = "Basic+/Medium"
+label = "普及+/提高-"
+label_en = "Basic+/Medium-"
 color = "#52c41a"
-priority = 1700
+priority = 1650
 
 [[difficulty.tiers]]
 value = 5
-label = "提高+/省选-"
-label_en = "Medium+/Provincial-"
-color = "#3498db"
-priority = 2000
+label = "提高"
+label_en = "Medium"
+color = "#13c2c2"
+priority = 1900
 
 [[difficulty.tiers]]
 value = 6
-label = "省选/NOI-"
-label_en = "Provincial/NOI-"
-color = "#9d3dcf"
-priority = 2300
+label = "提高+/省选-"
+label_en = "Medium+/Provincial-"
+color = "#3498db"
+priority = 2150
 
 [[difficulty.tiers]]
 value = 7
+label = "省选/NOI-"
+label_en = "Provincial/NOI-"
+color = "#9d3dcf"
+priority = 2400
+
+[[difficulty.tiers]]
+value = 8
 label = "NOI/NOI+/CTSC"
 label_en = "NOI/CTSC"
 color = "#0e1d69"

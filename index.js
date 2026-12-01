@@ -705,7 +705,7 @@ function syncSubmissions(ctx, cursor) {
   const cookie = getCookie();
   if (!cookie && !hasWebSession()) {
     // Without cookie, fall back to public /user/{uid}/practice passed list so
-    // submissions list & native 7-tier difficulty distribution work out of the box.
+    // submissions list & native 8-tier difficulty distribution work out of the box.
     try {
       const uid = resolveUid((ctx && ctx.handle) || "", null);
       const practiceSubs = fetchPracticePassedSubmissions(uid, null, null);
